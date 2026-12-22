@@ -90,3 +90,19 @@ El panel incluye una cola persistente de recuperación (FIFO, un worker por dire
 Perfil alternativo de integración: `python3 -m reconcilia.app --mapping examples/mapping.json`. El panel muestra los nombres de campos efectivos de CRM REST y ERP SOAP, junto con métricas persistentes de conciliación.
 
 Medición reproducible de volumen en bases temporales independientes: `python3 -m scripts.benchmark 10000 100000`. Consulta ambos proveedores mediante HTTP paginado, guarda la conciliación y exporta CSV, con un oráculo independiente de cantidades esperadas. No modifica las bases de la demostración.
+
+## Contratos y demostración automática
+
+- CRM: OpenAPI 3.0.3 generado a partir del mapa de campos activo.
+- ERP: WSDL 1.1 document/literal con XSD integrado y operación paginada.
+- Ambos documentos se descargan desde el panel de Reconcilia, con las direcciones de los proveedores del entorno abierto.
+
+Ejecutar la demostración integral en un directorio temporal aislado:
+
+```bash
+python3 -m scripts.demo
+```
+
+También se incluye `Demostrar Reconcilia.command` para macOS. La demostración verifica aserciones sobre las solicitudes reales, la cola, reintentos, reconciliación tras pérdida de respuesta, migración y reversión, CSV y contratos; conserva intacta la demostración interactiva.
+
+Los contratos de referencia están en `docs/contracts/`. El paquete ZIP incluye código, pruebas, documentación, perfiles y comandos; al extraerlo, ejecutar desde su carpeta con Python 3.9+ en macOS o Linux. No requiere instalar dependencias adicionales.

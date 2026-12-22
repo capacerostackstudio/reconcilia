@@ -42,3 +42,9 @@ Fuentes locales SQLite independientes; campos CRM JSON y ERP XML diferentes, mod
 | 100.000 | 98.000 | 1.000 | 1.000 | 4,997 s | 0,437 s |
 
 100.000 referencias: 100.000 filas CRM y 99.000 filas ERP consultadas (199.000 registros fuente/destino), CSV 4.092.185 bytes, SQLite total 75.943.936 bytes y pico RSS del proceso de 504.594.432 bytes (macOS, incluye ambas mediciones). Datos de medición en `docs/benchmark-20261222.jsonl`.
+
+## Contratos y demostración automatizada
+
+23/23 pruebas superadas. El contrato OpenAPI se contrastó con las claves reales REST del perfil activo. El WSDL se contrastó con sus tres operaciones, nombres XML y dirección real del proveedor; una solicitud CreateOrder se validó con el XSD mediante xmllint.
+
+La demostración `python3 -m scripts.demo` usa un entorno temporal con CRM y ERP separados: 3 recuperaciones (1, 3 y 1 intentos, incluida confirmación posterior a respuesta perdida), 2 filas CSV incorporadas y revertidas, repetición de reversión sin retirada adicional, 10 referencias exportadas (6 conciliadas, 4 para revisión). Los 8 registros ERP se conservaron distintos.

@@ -13,6 +13,7 @@ from reconcilia.store import Store
 from reconcilia.service import ReconciliationService
 from reconcilia.jobs import RecoveryQueue
 from reconcilia.mapping import load_profile
+from reconcilia.contracts import openapi, wsdl
 
 MAX_POST=2*1024*1024
 WEB=Path(__file__).parent/"web"
@@ -113,6 +114,10 @@ def start_workspace(root,port=8765,mapping_path=None):
             elif path=="/api/session": self.json(200,{"token":session})
             elif path=="/api/state": self.json(200,state())
             elif path=="/api/metrics": self.json(200,store.metrics())
+            elif path=="/contracts/crm.openapi.json":
+                self.json(200,openapi(crm_mapping,curl))
+            elif path=="/contracts/erp.wsdl":
+                self.send_bytes(200,wsdl(erp_mapping,eurl),"text/xml; charset=utf-8","erp.wsdl")
             elif path=="/api/export.csv":
                 self.send_bytes(200,service.export_csv().encode("utf-8"),"text/csv; charset=utf-8","reconcilia-resultados.csv")
             elif path=="/api/template.csv":

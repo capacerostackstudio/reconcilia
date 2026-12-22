@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import replace
 from reconcilia.model import Order, ValidationError, differences
 from reconcilia.mapping import Mapping
+from reconcilia.contracts import openapi, wsdl
 
 SOAP="http://schemas.xmlsoap.org/soap/envelope/"
 NS="urn:reconcilia:erp:v1"
@@ -319,7 +320,12 @@ def start_provider(provider,port=0):
             if not self.allowed_host():
                 self.error(403,"Origen local requerido.");return
             path=urllib.parse.urlsplit(self.path)
-            if provider.kind=="crm" and path.path=="/api/v1/orders":
+            base=f"http://127.0.0.1:{self.server.server_port}"
+            if provider.kind=="crm" and path.path=="/openapi.json":
+                self.respond(200,json.dumps(openapi(provider.mapping,base),ensure_ascii=False).encode(),"application/json; charset=utf-8")
+            elif provider.kind=="erp" and path.path=="/soap" and path.query=="wsdl":
+                self.respond(200,wsdl(provider.mapping,base),"text/xml; charset=utf-8")
+            elif provider.kind=="crm" and path.path=="/api/v1/orders":
                 try:
                     params=urllib.parse.parse_qs(path.query,strict_parsing=True)
                     offset=int(params.get("offset",["0"])[0])

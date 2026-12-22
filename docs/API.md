@@ -53,3 +53,9 @@ El perfil JSON indicado mediante `--mapping examples/mapping.json` define dos ma
 Los adaptadores consultan páginas de hasta 1.000 registros por solicitud; la lectura comprueba identidades duplicadas y un máximo de 1.000.000 de registros por proveedor. CRM: `GET /api/v1/orders?offset=0&limit=1000`; ERP: operación SOAP `ListOrdersPage` con `Offset` y `Limit`. La consistencia de lectura del laboratorio se apoya en el bloqueo del servicio durante las operaciones de escritura. Un proveedor externo requeriría un contrato de paginación consistente (corte o cursor de versión) antes de migrar datos de producción.
 
 `GET /api/metrics` devuelve los últimos 20 cortes medidos, su duración, referencias, tasa de procesamiento y contadores de resultados de conciliación y recuperación. Las métricas se guardan en SQLite; las duraciones incluyen llamadas a ambos proveedores, comparación y persistencia del corte.
+
+## Contratos descargables
+
+CRM: `/openapi.json` en el proveedor REST; el panel ofrece `/contracts/crm.openapi.json`.
+ERP: `/soap?wsdl` en el proveedor SOAP; el panel ofrece `/contracts/erp.wsdl`.
+Los contratos se generan desde el perfil activo, con la dirección real loopback. WSDL document/literal documenta las operaciones exitosas; los errores del laboratorio se reportan mediante estados HTTP y JSON. Los límites de negocio, identidad y validación monetaria se verifican también en el adaptador.
