@@ -13,6 +13,10 @@ class Store:
         self.path.parent.mkdir(parents=True,exist_ok=True)
         with self.connection() as db:
             db.executescript("""
+            CREATE TABLE IF NOT EXISTS scan_metrics(
+              id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
+              status TEXT NOT NULL, duration_ms REAL NOT NULL, refs INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS snapshots(
               id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL,
               counts TEXT NOT NULL, rows TEXT NOT NULL
@@ -76,3 +80,20 @@ class Store:
             db.execute("INSERT INTO audit(created_at,reference,event,detail) VALUES(?,?,?,?)",
                 (utc(),reference,event,json.dumps({"recovery_id":rid,"attempts":attempts,**detail},ensure_ascii=False,sort_keys=True)))
         return {"id":rid,"reference":reference,"status":status,"attempts":attempts,"detail":detail}
+
+    def scan_metric(self,status,milliseconds,references):
+        with self.connection() as db:
+            db.execute("INSERT INTO scan_metrics(created_at,status,duration_ms,refs) VALUES(?,?,?,?)",
+                       (utc(),status,milliseconds,references))
+
+    def metrics(self):
+        with self.connection() as db:
+            rows=db.execute("SELECT * FROM scan_metrics ORDER BY id DESC LIMIT 20").fetchall()
+            counts=db.execute("SELECT status,COUNT(*) AS n FROM scan_metrics GROUP BY status").fetchall()
+            recoveries=db.execute("SELECT status,COUNT(*) AS n FROM recoveries GROUP BY status").fetchall()
+        history=[{"created_at":r["created_at"],"status":r["status"],"duration_ms":round(r["duration_ms"],3),
+                  "references":r["refs"],"references_per_second":round(r["refs"]*1000/max(r["duration_ms"],.001),2)}
+                 for r in rows]
+        return {"latest":history[0] if history else None,"recent":history,
+                "scans":{r["status"]:r["n"] for r in counts},
+                "recoveries":{r["status"]:r["n"] for r in recoveries}}

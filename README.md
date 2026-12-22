@@ -84,3 +84,9 @@ Consulte [contratos de API](docs/API.md) y [guía de presentación](docs/PRESENT
 ### Operación y continuidad
 
 El panel incluye una cola persistente de recuperación (FIFO, un worker por directorio de datos), estados y comprobantes, recuperación de trabajos interrumpidos al reiniciar y claves de solicitud idempotentes. El historial de migraciones permite prevalidar y confirmar la reversión atómica del lote CRM; conserva los registros preexistentes, el historial y las referencias que ya llegaron a ERP. Estas últimas requieren una operación de compensación separada y autorizada.
+
+### Configuración y rendimiento
+
+Perfil alternativo de integración: `python3 -m reconcilia.app --mapping examples/mapping.json`. El panel muestra los nombres de campos efectivos de CRM REST y ERP SOAP, junto con métricas persistentes de conciliación.
+
+Medición reproducible de volumen en bases temporales independientes: `python3 -m scripts.benchmark 10000 100000`. Consulta ambos proveedores mediante HTTP paginado, guarda la conciliación y exporta CSV, con un oráculo independiente de cantidades esperadas. No modifica las bases de la demostración.

@@ -1,0 +1,10 @@
+{
+  "crm": {
+    "record_id": "id_pedido", "reference": "referencia_externa", "customer_ref": "id_cliente",
+    "amount_minor": "importe_centavos", "currency": "moneda", "status": "estado"
+  },
+  "erp": {
+    "record_id": "Documento", "reference": "Referencia", "customer_ref": "Cuenta",
+    "amount_minor": "ImporteMenor", "currency": "Divisa", "status": "Situacion"
+  }
+}

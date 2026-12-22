@@ -23,12 +23,16 @@ class ReconciliationService:
 
     def scan(self):
         with self.lock:
+            started=time.perf_counter()
             try: rows=self._compare()
             except ProviderError as ex:
                 self.store.log("SCAN_FAILED",detail={"message":str(ex)})
+                self.store.scan_metric("FAILED",(time.perf_counter()-started)*1000,0)
                 raise
             counts=Counter(r["status"] for r in rows)
-            return self.store.snapshot(rows,{k:counts.get(k,0) for k in STATUS})
+            result=self.store.snapshot(rows,{k:counts.get(k,0) for k in STATUS})
+            self.store.scan_metric("COMPLETED",(time.perf_counter()-started)*1000,len(rows))
+            return result
 
     def _row(self,reference):
         return next((r for r in self._compare() if r["reference"]==reference),None)

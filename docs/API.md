@@ -45,3 +45,11 @@ Los estados HTTP indican el resultado de transporte; el estado de negocio se ver
 ## Reversión de importaciones
 
 La confirmación de `POST /api/import` devuelve `batch_id` y registra únicamente los registros nuevos en la misma transacción SQL. `GET /api/state` incluye el historial de lotes. `POST /api/rollback` recibe `{"batch_id":"…","dry_run":true}` para prevalidar, o `dry_run:false` para confirmar. La reversión elimina exclusivamente las filas nuevas intactas del lote, preserva las existentes y conserva el historial. Si algún registro cambió o su referencia ya existe en ERP, toda la operación se conserva y devuelve HTTP 409; la resolución posterior requiere una compensación autorizada en el proveedor ERP, fuera del alcance de este laboratorio. Los controles se verifican nuevamente al confirmar. La repetición de una reversión confirmada retira cero filas.
+
+## Mapeo de campos y monitoreo
+
+El perfil JSON indicado mediante `--mapping examples/mapping.json` define dos mapas biyectivos (CRM JSON y ERP XML), desde los seis nombres canónicos hacia los nombres del proveedor. El adaptador interpreta y emite los campos correspondientes, conservando la validación monetaria, identidad y estados. Si no se indica un perfil, se utilizan los nombres canónicos. El panel muestra la configuración activa.
+
+Los adaptadores consultan páginas de hasta 1.000 registros por solicitud; la lectura comprueba identidades duplicadas y un máximo de 1.000.000 de registros por proveedor. CRM: `GET /api/v1/orders?offset=0&limit=1000`; ERP: operación SOAP `ListOrdersPage` con `Offset` y `Limit`. La consistencia de lectura del laboratorio se apoya en el bloqueo del servicio durante las operaciones de escritura. Un proveedor externo requeriría un contrato de paginación consistente (corte o cursor de versión) antes de migrar datos de producción.
+
+`GET /api/metrics` devuelve los últimos 20 cortes medidos, su duración, referencias, tasa de procesamiento y contadores de resultados de conciliación y recuperación. Las métricas se guardan en SQLite; las duraciones incluyen llamadas a ambos proveedores, comparación y persistencia del corte.

@@ -3,7 +3,7 @@
 Fecha: 22/12/2026. Entorno local macOS, Python 3.9.6. Tres servicios HTTP en loopback y SQLite con datos sintéticos.
 
 ## Regresión
-20 casos de pruebas automatizadas superados (16 de base y 4 operativos):
+22 casos de pruebas automatizadas superados (20 anteriores y 2 de mapeo y volumen paginado):
 - Contrato de pedido e importes enteros, seis clases de conciliación.
 - REST y SOAP sobre HTTP, persistencia de cortes.
 - Recuperación repetida y concurrencia, conservación de discrepancias.
@@ -31,3 +31,14 @@ Repetición: ejecutar la aplicación con un directorio de datos independiente y 
 - Reinicio: trabajo reclamado, escritura ERP confirmada y cierre de proceso antes de registrar el trabajo; al reabrir, segundo procesamiento y un solo registro ERP.
 - Exclusión: un segundo servidor sobre el mismo directorio de datos se rechaza.
 - Reversión: prevalidación, retirada de una fila nueva, preservación de la fila original, repetición sin retirada adicional y protección de una referencia ya recibida en ERP.
+
+## Mapeo y volumen (22/12/2026)
+
+Fuentes locales SQLite independientes; campos CRM JSON y ERP XML diferentes, modelo canónico, consultas paginadas HTTP de 1.000 registros. Se valida el resultado contra un oráculo de conteos y la cantidad de registros del CSV. Los tiempos corresponden a una pasada local con datos sintéticos, no a servidores de terceros.
+
+| Referencias | Conciliadas | Faltantes | Diferencias | Conciliación y persistencia | Exportación CSV |
+|---:|---:|---:|---:|---:|---:|
+| 10.000 | 9.800 | 100 | 100 | 0,468 s | 0,027 s |
+| 100.000 | 98.000 | 1.000 | 1.000 | 4,997 s | 0,437 s |
+
+100.000 referencias: 100.000 filas CRM y 99.000 filas ERP consultadas (199.000 registros fuente/destino), CSV 4.092.185 bytes, SQLite total 75.943.936 bytes y pico RSS del proceso de 504.594.432 bytes (macOS, incluye ambas mediciones). Datos de medición en `docs/benchmark-20261222.jsonl`.

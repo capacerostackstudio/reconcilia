@@ -15,3 +15,7 @@
 ## Continuidad operativa y reversión
 
 La cola SQL conserva cada trabajo y su resultado. Un reinicio reanuda los trabajos interrumpidos; si el ERP había confirmado la escritura, la conciliación evita duplicarla. El registro de migraciones identifica exactamente los registros incorporados por lote. Una reversión prevalidada conserva los registros originales y retira atómicamente las nuevas filas intactas que aún no llegaron al ERP.
+
+## Adaptabilidad y medición
+
+La demostración admite perfiles de mapeo independientes para JSON y XML: una referencia externa del CRM corresponde a la referencia del documento ERP a través de un modelo canónico. El monitoreo registra latencia y cantidad de referencias por corte. La medición de volumen utiliza fuentes SQLite aisladas y las mismas interfaces HTTP paginadas del producto.

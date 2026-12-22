@@ -12,6 +12,7 @@ from reconcilia.providers import DemoCRM, DemoERP, CRMClient, ERPClient, start_p
 from reconcilia.store import Store
 from reconcilia.service import ReconciliationService
 from reconcilia.jobs import RecoveryQueue
+from reconcilia.mapping import load_profile
 
 MAX_POST=2*1024*1024
 WEB=Path(__file__).parent/"web"
@@ -53,7 +54,8 @@ class Workspace:
             s.server_close()
         self.lease.close()
 
-def start_workspace(root,port=8765):
+def start_workspace(root,port=8765,mapping_path=None):
+    crm_mapping,erp_mapping=load_profile(mapping_path)
     root=Path(root)
     root.mkdir(parents=True,exist_ok=True)
     lease=(root/".worker.lock").open("a")
@@ -62,18 +64,18 @@ def start_workspace(root,port=8765):
         lease.close()
         raise RuntimeError("Este espacio de trabajo ya tiene un proceso activo.")
     source,target=fixture()
-    crm=DemoCRM(root/"crm.sqlite3",source)
-    erp=DemoERP(root/"erp.sqlite3",target)
+    crm=DemoCRM(root/"crm.sqlite3",source,mapping=crm_mapping)
+    erp=DemoERP(root/"erp.sqlite3",target,mapping=erp_mapping)
     erp.arm_failure("PED-1005","before",2)
     erp.arm_failure("PED-1007","after",1)
     cs,curl=start_provider(crm)
     es,eurl=start_provider(erp)
     store=Store(root/"reconcilia.sqlite3")
-    service=ReconciliationService(CRMClient(curl),ERPClient(eurl),store)
+    service=ReconciliationService(CRMClient(curl,crm_mapping),ERPClient(eurl,erp_mapping),store)
     queue=RecoveryQueue(store,service,start=False)
     session=secrets.token_urlsafe(32)
     def state(snapshot=None,receipt=None):
-        response={"jobs":queue.list(),"snapshot":snapshot or store.latest(),"audit":store.audit(100),"batches":crm.batches(),
+        response={"metrics":store.metrics(),"mapping":{"crm":crm_mapping.fields,"erp":erp_mapping.fields},"jobs":queue.list(),"snapshot":snapshot or store.latest(),"audit":store.audit(100),"batches":crm.batches(),
                   "providers":{"crm":"REST","erp":"SOAP","storage":"SQLite","environment":"Laboratorio local"}}
         if receipt is not None: response["receipt"]=receipt
         return response
@@ -110,6 +112,7 @@ def start_workspace(root,port=8765):
                 self.send_bytes(200,(WEB/name).read_bytes(),ctype)
             elif path=="/api/session": self.json(200,{"token":session})
             elif path=="/api/state": self.json(200,state())
+            elif path=="/api/metrics": self.json(200,store.metrics())
             elif path=="/api/export.csv":
                 self.send_bytes(200,service.export_csv().encode("utf-8"),"text/csv; charset=utf-8","reconcilia-resultados.csv")
             elif path=="/api/template.csv":
@@ -174,8 +177,9 @@ def main():
     parser=argparse.ArgumentParser(description="Reconcilia · integración y migración de datos")
     parser.add_argument("--data",type=Path,default=Path(".data"))
     parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument("--mapping",type=Path,default=None,help="Perfil JSON de campos CRM y ERP")
     args=parser.parse_args()
-    runtime=start_workspace(args.data,args.port)
+    runtime=start_workspace(args.data,args.port,args.mapping)
     print(f"Reconcilia disponible en {runtime.url}",flush=True)
     try:
         threading.Event().wait()

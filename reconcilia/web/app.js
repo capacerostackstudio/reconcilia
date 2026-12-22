@@ -88,6 +88,18 @@ function update(state) {
   audit = state.audit || [];
   jobs = state.jobs || [];
   batches = state.batches || [];
+  const m = state.metrics || {}, last = m.latest;
+  $("monitoring").textContent = last ?
+    last.references.toLocaleString("es-AR")+" referencias · "+last.duration_ms.toLocaleString("es-AR")+" ms · "+
+    last.references_per_second.toLocaleString("es-AR")+" referencias/s · "+
+    (m.scans.COMPLETED||0)+" cortes completados · "+(m.scans.FAILED||0)+" cortes pendientes" :
+    "Generá una conciliación para registrar las métricas.";
+  const map = $("mapping"); map.replaceChildren();
+  for (const [field,crm] of Object.entries((state.mapping||{}).crm||{})) {
+    const tr=el("tr");
+    tr.append(el("td",field),el("td",crm),el("td",state.mapping.erp[field]));
+    map.append(tr);
+  }
   render();
   if (state.receipt) {
     let r = state.receipt;

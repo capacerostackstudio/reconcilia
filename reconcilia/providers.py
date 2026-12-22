@@ -7,16 +7,20 @@ import threading
 import uuid
 import urllib.request
 import urllib.error
+import urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import replace
 from reconcilia.model import Order, ValidationError, differences
+from reconcilia.mapping import Mapping
 
 SOAP="http://schemas.xmlsoap.org/soap/envelope/"
 NS="urn:reconcilia:erp:v1"
 MAX_BODY=4*1024*1024
+PAGE_SIZE=1000
+MAX_ROWS=1000000
 ET.register_namespace("soap",SOAP)
 ET.register_namespace("erp",NS)
 
@@ -44,8 +48,9 @@ class Database:
 
 class DemoCRM(Database):
     kind="crm"
-    def __init__(self,path,orders):
+    def __init__(self,path,orders,mapping=None):
         super().__init__(path)
+        self.mapping=mapping or Mapping()
         with self.connection(True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS orders(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY)")
@@ -58,6 +63,10 @@ class DemoCRM(Database):
     def orders(self):
         with self.connection() as db:
             return [Order.from_dict(json.loads(x[0])) for x in db.execute("SELECT payload FROM orders ORDER BY record_id")]
+    def page(self,offset,limit):
+        with self.connection() as db:
+            return [Order.from_dict(json.loads(x[0])) for x in db.execute(
+                "SELECT payload FROM orders ORDER BY record_id LIMIT ? OFFSET ?",(limit,offset))]
     def import_csv(self,text,dry_run=True):
         if not isinstance(text,str) or len(text.encode("utf-8"))>1024*1024:
             raise ValidationError("El CSV supera el tamaño permitido de 1 MiB.")
@@ -130,8 +139,9 @@ class DemoCRM(Database):
 
 class DemoERP(Database):
     kind="erp"
-    def __init__(self,path,orders):
+    def __init__(self,path,orders,mapping=None):
         super().__init__(path)
+        self.mapping=mapping or Mapping()
         self.failures={}
         self.failure_lock=threading.Lock()
         with self.connection(True) as db:
@@ -144,6 +154,10 @@ class DemoERP(Database):
     def orders(self):
         with self.connection() as db:
             return [Order.from_dict(json.loads(x[0])) for x in db.execute("SELECT payload FROM orders ORDER BY reference")]
+    def page(self,offset,limit):
+        with self.connection() as db:
+            return [Order.from_dict(json.loads(x[0])) for x in db.execute(
+                "SELECT payload FROM orders ORDER BY reference LIMIT ? OFFSET ?",(limit,offset))]
     def arm_failure(self,reference,mode,count):
         if mode not in ("before","after") or type(count) is not int or count<0:
             raise ValueError("Modo de escenario inválido.")
@@ -175,14 +189,17 @@ class DemoERP(Database):
         self._fail(order.reference,"after")
         return saved
 
-def envelope(operation, orders=None, key=None):
+def envelope(operation, orders=None, key=None, mapping=None, offset=None, limit=None):
+    mapping=mapping or Mapping()
     root=ET.Element(f"{{{SOAP}}}Envelope")
     body=ET.SubElement(root,f"{{{SOAP}}}Body")
     op=ET.SubElement(body,f"{{{NS}}}{operation}")
     if key is not None: ET.SubElement(op,f"{{{NS}}}IdempotencyKey").text=key
+    if offset is not None: ET.SubElement(op,f"{{{NS}}}Offset").text=str(offset)
+    if limit is not None: ET.SubElement(op,f"{{{NS}}}Limit").text=str(limit)
     for order in orders or []:
         node=ET.SubElement(op,f"{{{NS}}}Order")
-        for field,value in order.as_dict().items():
+        for field,value in mapping.encode(order).items():
             ET.SubElement(node,f"{{{NS}}}{field}").text=str(value)
     return ET.tostring(root,encoding="utf-8",xml_declaration=True)
 
@@ -198,7 +215,8 @@ def parse_xml(raw):
     except ET.ParseError as ex:
         raise ValidationError("XML inválido.") from ex
 
-def xml_orders(op):
+def xml_orders(op,mapping=None):
+    mapping=mapping or Mapping()
     orders=[]
     for element in op.findall(f"{{{NS}}}Order"):
         obj={}
@@ -209,11 +227,7 @@ def xml_orders(op):
             if field in obj:
                 raise ValidationError("Campo SOAP repetido.")
             obj[field]=child.text
-        try:
-            obj["amount_minor"]=int(obj["amount_minor"])
-        except (KeyError,TypeError,ValueError) as ex:
-            raise ValidationError("Importe SOAP inválido.") from ex
-        orders.append(Order.from_dict(obj))
+        orders.append(mapping.decode(obj,xml=True))
     return orders
 
 def fetch(url,body=None,headers=None):
@@ -230,32 +244,57 @@ def fetch(url,body=None,headers=None):
     except (urllib.error.URLError,TimeoutError,ConnectionError) as ex:
         raise ProviderError("No se obtuvo respuesta del proveedor.",True) from ex
 
+def validate_page(offset,limit):
+    if not 0<=offset<=MAX_ROWS or not 1<=limit<=PAGE_SIZE:
+        raise ValidationError("Paginación fuera de límites.")
+
+def collect_pages(get_page):
+    result=[]
+    seen=set()
+    for offset in range(0,MAX_ROWS+1,PAGE_SIZE):
+        page=get_page(offset,PAGE_SIZE)
+        if len(page)>PAGE_SIZE:
+            raise ProviderError("Página excede el contrato.")
+        for order in page:
+            if order.record_id in seen:
+                raise ProviderError("Identidad repetida entre páginas.")
+            seen.add(order.record_id)
+        result.extend(page)
+        if len(result)>MAX_ROWS:
+            raise ProviderError("Volumen fuera del límite de lectura.")
+        if len(page)<PAGE_SIZE: return result
+    raise ProviderError("Paginación incompleta.")
+
 class CRMClient:
-    def __init__(self,base):
+    def __init__(self,base,mapping=None):
         self.base=base.rstrip("/")
-    def orders(self):
+        self.mapping=mapping or Mapping()
+    def _page(self,offset,limit):
         try:
-            data=json.loads(fetch(self.base+"/api/v1/orders",headers={"Accept":"application/json"}))
+            data=json.loads(fetch(self.base+f"/api/v1/orders?offset={offset}&limit={limit}",headers={"Accept":"application/json"}))
             if not isinstance(data,dict) or not isinstance(data.get("orders"),list):
                 raise ValidationError("Respuesta REST inválida.")
-            return [Order.from_dict(x) for x in data["orders"]]
+            return [self.mapping.decode(x) for x in data["orders"]]
         except (json.JSONDecodeError,ValidationError) as ex:
             raise ProviderError("Contrato REST inválido.") from ex
+    def orders(self):
+        return collect_pages(self._page)
 
 class ERPClient:
-    def __init__(self,base):
+    def __init__(self,base,mapping=None):
         self.base=base.rstrip("/")
-    def _call(self,op,orders=(),key=None):
-        raw=fetch(self.base+"/soap",envelope(op,orders,key),{"Content-Type":"text/xml; charset=utf-8","SOAPAction":f'"{NS}/{op}"'})
+        self.mapping=mapping or Mapping()
+    def _call(self,op,orders=(),key=None,offset=None,limit=None):
+        raw=fetch(self.base+"/soap",envelope(op,orders,key,self.mapping,offset,limit),{"Content-Type":"text/xml; charset=utf-8","SOAPAction":f'"{NS}/{op}"'})
         try:
             node=parse_xml(raw)
             if node.tag!=f"{{{NS}}}{op}Response":
                 raise ValidationError("Respuesta SOAP inesperada.")
-            return xml_orders(node)
+            return xml_orders(node,self.mapping)
         except ValidationError as ex:
             raise ProviderError("Contrato SOAP inválido.") from ex
     def orders(self):
-        return self._call("ListOrders")
+        return collect_pages(lambda offset,limit:self._call("ListOrdersPage",offset=offset,limit=limit))
     def create(self,order,key):
         results=self._call("CreateOrder",[order],key)
         if len(results)!=1 or results[0].reference!=order.reference or differences(order,results[0]):
@@ -279,8 +318,18 @@ def start_provider(provider,port=0):
         def do_GET(self):
             if not self.allowed_host():
                 self.error(403,"Origen local requerido.");return
-            if provider.kind=="crm" and self.path=="/api/v1/orders":
-                self.respond(200,json.dumps({"orders":[o.as_dict() for o in provider.orders()]}).encode(),"application/json; charset=utf-8")
+            path=urllib.parse.urlsplit(self.path)
+            if provider.kind=="crm" and path.path=="/api/v1/orders":
+                try:
+                    params=urllib.parse.parse_qs(path.query,strict_parsing=True)
+                    offset=int(params.get("offset",["0"])[0])
+                    limit=int(params.get("limit",[str(PAGE_SIZE)])[0])
+                    validate_page(offset,limit)
+                    orders=provider.page(offset,limit) if path.query else provider.page(0,PAGE_SIZE+1)
+                    if not path.query and len(orders)>PAGE_SIZE:
+                        self.error(413,"Use la lectura paginada para más de 1.000 registros.");return
+                    self.respond(200,json.dumps({"orders":[provider.mapping.encode(o) for o in orders]}).encode(),"application/json; charset=utf-8")
+                except (ValidationError,ValueError): self.error(400,"Paginación inválida.")
             elif self.path=="/health": self.respond(200,b'{"ready":true}',"application/json")
             else: self.error(404,"Ruta desconocida.")
         def do_POST(self):
@@ -298,12 +347,20 @@ def start_provider(provider,port=0):
                 if self.headers.get("SOAPAction")!=f'"{NS}/{expected}"':
                     raise ValidationError("Acción SOAP incompatible.")
                 if node.tag==f"{{{NS}}}ListOrders":
-                    result=envelope("ListOrdersResponse",provider.orders())
+                    orders=provider.page(0,PAGE_SIZE+1)
+                    if len(orders)>PAGE_SIZE:
+                        self.error(413,"Use ListOrdersPage para más de 1.000 registros.");return
+                    result=envelope("ListOrdersResponse",orders,mapping=provider.mapping)
+                elif node.tag==f"{{{NS}}}ListOrdersPage":
+                    offset=int(node.findtext(f"{{{NS}}}Offset",default="-1"))
+                    limit=int(node.findtext(f"{{{NS}}}Limit",default="0"))
+                    validate_page(offset,limit)
+                    result=envelope("ListOrdersPageResponse",provider.page(offset,limit),mapping=provider.mapping)
                 elif node.tag==f"{{{NS}}}CreateOrder":
-                    orders=xml_orders(node)
+                    orders=xml_orders(node,provider.mapping)
                     key=node.findtext(f"{{{NS}}}IdempotencyKey")
                     if len(orders)!=1 or not key or len(key)>128: raise ValidationError("Pedido o clave inválida.")
-                    result=envelope("CreateOrderResponse",[provider.create(orders[0],key)])
+                    result=envelope("CreateOrderResponse",[provider.create(orders[0],key)],mapping=provider.mapping)
                 else: raise ValidationError("Operación SOAP desconocida.")
                 self.respond(200,result,"text/xml; charset=utf-8")
             except ProviderError as ex:
