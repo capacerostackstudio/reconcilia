@@ -80,3 +80,7 @@ Las pruebas de integración ejercitan HTTP por loopback, REST/JSON, SOAP/XML y S
 Para incorporar un CRM o ERP real, se adaptan los contratos de `CRMClient` y `ERPClient` a los endpoints, esquemas, autenticación y políticas del proveedor autorizado. Se conserva el motor de conciliación y se verifica idempotencia, límites y recuperación en un entorno de pruebas del cliente. El entorno incluido demuestra el circuito completo utilizando servicios de laboratorio independientes.
 
 Consulte [contratos de API](docs/API.md) y [guía de presentación](docs/PRESENTACION.md).
+
+### Operación y continuidad
+
+El panel incluye una cola persistente de recuperación (FIFO, un worker por directorio de datos), estados y comprobantes, recuperación de trabajos interrumpidos al reiniciar y claves de solicitud idempotentes. El historial de migraciones permite prevalidar y confirmar la reversión atómica del lote CRM; conserva los registros preexistentes, el historial y las referencias que ya llegaron a ERP. Estas últimas requieren una operación de compensación separada y autorizada.

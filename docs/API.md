@@ -37,3 +37,11 @@ Las operaciones POST reciben JSON y comprueban origen y encabezado X-CSRF-Token.
 - /api/import: {"csv":"...", "dry_run":true}; devuelve accepted, would_insert, inserted y unchanged.
 
 Los estados HTTP indican el resultado de transporte; el estado de negocio se verifica en snapshot y receipt.
+
+## Cola de recuperación persistente
+
+`POST /api/jobs` recibe `{"reference":"PED-1005","request_id":"recovery-001"}` y devuelve HTTP 202 con el trabajo persistido. Reutilizar el identificador devuelve el mismo trabajo; vincularlo con otra referencia devuelve HTTP 400. Consultar `GET /api/state` para ver hasta 100 trabajos recientes, con estado, ejecuciones y comprobantes. Un único worker por directorio procesa la cola FIFO; al reiniciar, los trabajos interrumpidos vuelven a estar disponibles. Las recuperaciones utilizan la conciliación y la idempotencia del ERP; los resultados fallidos quedan visibles para revisión y un nuevo trabajo explícito.
+
+## Reversión de importaciones
+
+La confirmación de `POST /api/import` devuelve `batch_id` y registra únicamente los registros nuevos en la misma transacción SQL. `GET /api/state` incluye el historial de lotes. `POST /api/rollback` recibe `{"batch_id":"…","dry_run":true}` para prevalidar, o `dry_run:false` para confirmar. La reversión elimina exclusivamente las filas nuevas intactas del lote, preserva las existentes y conserva el historial. Si algún registro cambió o su referencia ya existe en ERP, toda la operación se conserva y devuelve HTTP 409; la resolución posterior requiere una compensación autorizada en el proveedor ERP, fuera del alcance de este laboratorio. Los controles se verifican nuevamente al confirmar. La repetición de una reversión confirmada retira cero filas.

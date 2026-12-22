@@ -11,3 +11,7 @@
 **Cambio pequeño para practicar:** agregar un estado de filtro (interfaz web), ajustar el límite de intentos de forma explícita y volver a correr los tests, incorporar una moneda al conjunto admitido y comprobar la validación con un test. El material debe ser comprendido y revisado por la persona que lo presenta.
 
 **Entorno:** datos sintéticos, tres servicios locales, adaptadores definidos para extender a proveedores empresariales autorizados.
+
+## Continuidad operativa y reversión
+
+La cola SQL conserva cada trabajo y su resultado. Un reinicio reanuda los trabajos interrumpidos; si el ERP había confirmado la escritura, la conciliación evita duplicarla. El registro de migraciones identifica exactamente los registros incorporados por lote. Una reversión prevalidada conserva los registros originales y retira atómicamente las nuevas filas intactas que aún no llegaron al ERP.

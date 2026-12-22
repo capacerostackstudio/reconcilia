@@ -6,7 +6,7 @@ let session = "",
   selected = null,
   pendingCsv = null,
   previewed = false,
-  busy = false;
+  busy = false, jobs = [], batches = [];
 const labels = {
   MATCHED: "Conciliado",
   MISSING: "Recuperable",
@@ -26,6 +26,8 @@ const events = {
   RETRY: "Reintento programado",
   IMPORT_PREVIEW: "Prevalidación de lote",
   IMPORT_COMMIT: "Migración confirmada",
+  ROLLBACK_PREVIEW: "Prevalidación de reversión",
+  ROLLBACK_COMMIT: "Reversión registrada",
 };
 const money = (x) =>
   x
@@ -79,10 +81,13 @@ function setBusy(value) {
   $("preview").disabled = value || !pendingCsv;
   $("import").disabled = value || !previewed;
   renderRows();
+  renderOperations();
 }
 function update(state) {
   snapshot = state.snapshot;
   audit = state.audit || [];
+  jobs = state.jobs || [];
+  batches = state.batches || [];
   render();
   if (state.receipt) {
     let r = state.receipt;
@@ -108,6 +113,7 @@ function render() {
   renderRows();
   renderDetails();
   renderAudit();
+  renderOperations();
 }
 function renderRows() {
   if (!snapshot) return;
@@ -278,6 +284,46 @@ function renderAudit() {
     list.append(tr);
   }
 }
+function renderOperations() {
+  const jobBody = $("jobs"), batchBody = $("batches");
+  jobBody.replaceChildren();
+  batchBody.replaceChildren();
+  const status = {QUEUED:"En cola", RUNNING:"Procesando", COMPLETED:"Completado",
+    FAILED:"Revisión pendiente", BLOCKED:"Revisión requerida"};
+  for (const job of jobs) {
+    const tr = el("tr");
+    tr.append(el("td","#"+job.id),el("td",job.reference),
+      el("td",status[job.status] || job.status),el("td",job.runs),
+      el("td",job.receipt ? "#" + (job.receipt.id || "—") + " · " + (job.receipt.status || "") : "Pendiente"));
+    jobBody.append(tr);
+  }
+  for (const batch of batches) {
+    const tr = el("tr"), action = el("td");
+    const button = el("button","Prevalidar reversión","smallbutton");
+    button.disabled = busy || batch.status === "REVERSED";
+    button.onclick = () => rollback(batch.id);
+    action.append(button);
+    tr.append(el("td",batch.id.slice(0,12)),el("td",batch.created_at),
+      el("td",batch.inserted),el("td",batch.status==="REVERSED"?"Revertido":"Confirmado"),action);
+    batchBody.append(tr);
+  }
+  for (const [body, count, message] of [[jobBody,jobs.length,"Los trabajos aparecerán aquí."],
+    [batchBody,batches.length,"Los lotes confirmados aparecerán aquí."]]) {
+    if (!count) { const tr=el("tr"),td=el("td",message); td.colSpan=5; tr.append(td); body.append(tr); }
+  }
+}
+async function rollback(batch_id) {
+  if (busy) return;
+  setBusy(true);
+  try {
+    const preview=await api("/api/rollback",{batch_id,dry_run:true});
+    if (!window.confirm("¿Revertir " + preview.would_remove + " registros incorporados por este lote?")) return;
+    const result=await api("/api/rollback",{batch_id,dry_run:false});
+    update(await api("/api/state"));
+    notice("Reversión confirmada · "+result.removed+" registros retirados del CRM.");
+  } catch(e) { notice(e.message,true); }
+  finally { setBusy(false); renderOperations(); }
+}
 async function recover(reference) {
   if (
     busy ||
@@ -292,7 +338,9 @@ async function recover(reference) {
   selected = reference;
   notice("Validando y recuperando " + reference + "…");
   try {
-    update(await api("/api/recover", { reference }));
+    const job = await api("/api/jobs", {reference, request_id: crypto.randomUUID()});
+    update(await api("/api/state"));
+    notice(reference + " · trabajo #" + job.id + " registrado en la cola.");
   } catch (e) {
     notice(e.message, true);
   } finally {
@@ -377,6 +425,11 @@ $("import").onclick = async () => {
   try {
     session = (await api("/api/session")).token;
     update(await api("/api/state"));
+    setInterval(async () => {
+      if (!busy && jobs.some(j => ["QUEUED","RUNNING"].includes(j.status))) {
+        try { update(await api("/api/state")); } catch(e) { notice(e.message,true); }
+      }
+    }, 700);
     notice(
       "Servicios conectados. Seleccioná Conciliar ahora para generar un nuevo corte.",
     );

@@ -132,6 +132,11 @@
           </div>
         </aside>
       </div>
+      <section class="panel audit">
+        <div class="panel-title"><div><h2>Cola de recuperación</h2>
+        <p>Seguimiento persistente de los pedidos, incluyendo reanudación y comprobantes.</p></div></div>
+        <div class="table-scroll"><table><thead><tr><th>Trabajo</th><th>Referencia</th><th>Estado</th><th>Procesamientos</th><th>Comprobante</th></tr></thead><tbody id="jobs"></tbody></table></div>
+      </section>
       <section class="panel migration">
         <div class="panel-title">
           <div>
@@ -157,6 +162,10 @@
         <p id="import-result" class="muted" role="status">
           Hasta 10.000 registros · 1 MiB · importación atómica.
         </p>
+      <div class="table-scroll"><table>
+          <thead><tr><th>Lote</th><th>Fecha UTC</th><th>Registros incorporados</th><th>Estado</th><th>Acción</th></tr></thead>
+          <tbody id="batches"></tbody>
+        </table></div>
       </section>
       <section class="panel audit">
         <div class="panel-title">

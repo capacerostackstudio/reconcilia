@@ -1,4 +1,5 @@
 import argparse
+import fcntl
 import hmac
 import json
 import secrets
@@ -10,6 +11,7 @@ from reconcilia.model import Order, ID, ValidationError
 from reconcilia.providers import DemoCRM, DemoERP, CRMClient, ERPClient, start_provider, ProviderError
 from reconcilia.store import Store
 from reconcilia.service import ReconciliationService
+from reconcilia.jobs import RecoveryQueue
 
 MAX_POST=2*1024*1024
 WEB=Path(__file__).parent/"web"
@@ -40,16 +42,25 @@ def fixture():
     return crm,erp
 
 class Workspace:
-    def __init__(self,server,providers,url,service):
-        self.server,self.providers,self.url,self.service=server,providers,url,service
+    def __init__(self,server,providers,url,service,queue,lease):
+        self.server,self.providers,self.url,self.service,self.queue,self.lease=server,providers,url,service,queue,lease
     def close(self):
-        for s in [self.server,*self.providers]:
+        self.server.shutdown()
+        self.server.server_close()
+        self.queue.close()
+        for s in self.providers:
             s.shutdown()
             s.server_close()
+        self.lease.close()
 
 def start_workspace(root,port=8765):
     root=Path(root)
     root.mkdir(parents=True,exist_ok=True)
+    lease=(root/".worker.lock").open("a")
+    try: fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError:
+        lease.close()
+        raise RuntimeError("Este espacio de trabajo ya tiene un proceso activo.")
     source,target=fixture()
     crm=DemoCRM(root/"crm.sqlite3",source)
     erp=DemoERP(root/"erp.sqlite3",target)
@@ -59,9 +70,10 @@ def start_workspace(root,port=8765):
     es,eurl=start_provider(erp)
     store=Store(root/"reconcilia.sqlite3")
     service=ReconciliationService(CRMClient(curl),ERPClient(eurl),store)
+    queue=RecoveryQueue(store,service,start=False)
     session=secrets.token_urlsafe(32)
     def state(snapshot=None,receipt=None):
-        response={"snapshot":snapshot or store.latest(),"audit":store.audit(100),
+        response={"jobs":queue.list(),"snapshot":snapshot or store.latest(),"audit":store.audit(100),"batches":crm.batches(),
                   "providers":{"crm":"REST","erp":"SOAP","storage":"SQLite","environment":"Laboratorio local"}}
         if receipt is not None: response["receipt"]=receipt
         return response
@@ -121,25 +133,42 @@ def start_workspace(root,port=8765):
                     if not isinstance(reference,str) or not ID.fullmatch(reference): raise ValidationError("Referencia inválida.")
                     receipt=service.recover(reference)
                     self.json(200,state(service.scan(),receipt))
+                elif self.path=="/api/jobs":
+                    reference,request_id=data.get("reference"),data.get("request_id")
+                    if not all(isinstance(v,str) and ID.fullmatch(v) for v in (reference,request_id)):
+                        raise ValidationError("Referencia o identificador inválido.")
+                    self.json(202,queue.enqueue(reference,request_id))
+                elif self.path=="/api/rollback":
+                    batch_id=data.get("batch_id")
+                    if not isinstance(batch_id,str) or not ID.fullmatch(batch_id) or type(data.get("dry_run")) is not bool:
+                        raise ValidationError("Identificador de lote o modo inválido.")
+                    with service.lock:
+                        result=crm.rollback(batch_id,{o.reference for o in service.erp.orders()},data["dry_run"])
+                        store.log("ROLLBACK_PREVIEW" if data["dry_run"] else "ROLLBACK_COMMIT",detail=result)
+                        if not data["dry_run"]: service.scan()
+                    self.json(200,result)
                 elif self.path=="/api/import":
                     if type(data.get("dry_run")) is not bool: raise ValidationError("Indique prevalidación o confirmación.")
-                    result=crm.import_csv(data.get("csv"),data["dry_run"])
-                    store.log("IMPORT_PREVIEW" if data["dry_run"] else "IMPORT_COMMIT",detail=result)
+                    with service.lock:
+                        result=crm.import_csv(data.get("csv"),data["dry_run"])
+                        store.log("IMPORT_PREVIEW" if data["dry_run"] else "IMPORT_COMMIT",detail=result)
                     self.json(200,result)
                 else: self.json(404,{"error":"Ruta desconocida."})
             except (ValidationError,ValueError,UnicodeError) as exc:
                 self.json(400,{"error":str(exc)})
-            except ProviderError:
-                self.json(503,{"error":"Proveedor temporalmente indisponible. La última conciliación se conserva."})
+            except ProviderError as exc:
+                self.json(409 if exc.status==409 else 503,{"error":str(exc) if exc.status==409 else "Proveedor temporalmente indisponible. La última conciliación se conserva."})
     try:
         server=ThreadingHTTPServer(("127.0.0.1",port),Handler)
     except Exception:
         for p in (cs,es):
             p.shutdown();p.server_close()
+        lease.close()
         raise
     server.daemon_threads=True
+    queue.thread.start()
     threading.Thread(target=server.serve_forever,daemon=True).start()
-    return Workspace(server,[cs,es],f"http://127.0.0.1:{server.server_port}",service)
+    return Workspace(server,[cs,es],f"http://127.0.0.1:{server.server_port}",service,queue,lease)
 
 def main():
     parser=argparse.ArgumentParser(description="Reconcilia · integración y migración de datos")

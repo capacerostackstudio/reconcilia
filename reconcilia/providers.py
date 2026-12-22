@@ -4,6 +4,7 @@ import io
 import hashlib
 import sqlite3
 import threading
+import uuid
 import urllib.request
 import urllib.error
 import xml.etree.ElementTree as ET
@@ -48,6 +49,9 @@ class DemoCRM(Database):
         with self.connection(True) as db:
             db.execute("CREATE TABLE IF NOT EXISTS orders(record_id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY)")
+            db.execute("""CREATE TABLE IF NOT EXISTS migration_batches(
+                id TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                records TEXT NOT NULL, status TEXT NOT NULL)""")
             if not db.execute("SELECT 1 FROM meta WHERE key='seed'").fetchone():
                 db.executemany("INSERT INTO orders VALUES(?,?)",[(o.record_id,json.dumps(o.as_dict())) for o in orders])
                 db.execute("INSERT INTO meta VALUES('seed')")
@@ -78,6 +82,8 @@ class DemoCRM(Database):
             pending[order.record_id]=order
         if not pending: raise ValidationError("El lote CSV no contiene registros.")
         new,unchanged=0,0
+        inserted={}
+        batch_id=None
         with self.connection(True) as db:
             for rid,order in pending.items():
                 existing=db.execute("SELECT payload FROM orders WHERE record_id=?",(rid,)).fetchone()
@@ -89,7 +95,38 @@ class DemoCRM(Database):
                     new+=1
                     if not dry_run:
                         db.execute("INSERT INTO orders VALUES(?,?)",(rid,json.dumps(order.as_dict())))
-        return {"accepted":len(pending),"inserted":0 if dry_run else new,"would_insert":new,"unchanged":unchanged,"dry_run":dry_run}
+                        inserted[rid]=order.as_dict()
+            if not dry_run:
+                batch_id=uuid.uuid4().hex
+                db.execute("INSERT INTO migration_batches(id,records,status) VALUES(?,?,'COMMITTED')",
+                           (batch_id,json.dumps(inserted,sort_keys=True)))
+        return {"accepted":len(pending),"inserted":0 if dry_run else new,"would_insert":new,
+                "unchanged":unchanged,"dry_run":dry_run,"batch_id":batch_id}
+
+    def batches(self):
+        with self.connection() as db:
+            rows=db.execute("SELECT * FROM migration_batches ORDER BY rowid DESC LIMIT 100").fetchall()
+        return [{"id":r["id"],"created_at":r["created_at"],"status":r["status"],
+                 "inserted":len(json.loads(r["records"]))} for r in rows]
+
+    def rollback(self,batch_id,destination_refs,dry_run=True):
+        with self.connection(True) as db:
+            batch=db.execute("SELECT * FROM migration_batches WHERE id=?",(batch_id,)).fetchone()
+            if batch is None: raise ValidationError("Lote desconocido.")
+            records=json.loads(batch["records"])
+            if batch["status"]=="REVERSED":
+                return {"batch_id":batch_id,"status":"REVERSED","removed":0,"would_remove":0,"dry_run":dry_run}
+            for rid,expected in records.items():
+                current=db.execute("SELECT payload FROM orders WHERE record_id=?",(rid,)).fetchone()
+                if current is None or json.loads(current["payload"])!=expected:
+                    raise ProviderError("El registro cambió desde la importación: "+rid,False,409)
+                if expected["reference"] in destination_refs:
+                    raise ProviderError("La referencia ya tiene registro en ERP: "+expected["reference"],False,409)
+            if not dry_run:
+                db.executemany("DELETE FROM orders WHERE record_id=?",[(rid,) for rid in records])
+                db.execute("UPDATE migration_batches SET status='REVERSED' WHERE id=?",(batch_id,))
+            return {"batch_id":batch_id,"status":"COMMITTED" if dry_run else "REVERSED",
+                    "removed":0 if dry_run else len(records),"would_remove":len(records),"dry_run":dry_run}
 
 class DemoERP(Database):
     kind="erp"
