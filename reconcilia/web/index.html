@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#10253b" />
+    <title>Reconcilia · Integración de datos</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brandmark" aria-hidden="true">R<span>≋</span></span>
+        <div>
+          <strong>Reconcilia</strong><small>Integración CRM · ERP</small>
+        </div>
+      </div>
+      <div class="environment">
+        <span class="online-dot"></span> Entorno local · datos sintéticos
+      </div>
+    </header>
+    <main>
+      <section class="heading">
+        <div>
+          <h1>Centro de conciliación</h1>
+          <p>
+            Controlá cada pedido desde su origen hasta la confirmación en
+            destino.
+          </p>
+        </div>
+        <div class="actions">
+          <a class="button secondary" href="/api/export.csv">Exportar CSV ↓</a
+          ><button id="scan" class="button primary">Conciliar ahora</button>
+        </div>
+      </section>
+      <div id="notice" role="status" aria-live="polite" class="notice">
+        Conectando con los servicios locales…
+      </div>
+      <section class="metrics" aria-label="Indicadores de conciliación">
+        <article>
+          <span>Pedidos conciliados</span><strong id="matched">—</strong
+          ><small id="matched-desc">Confirmación CRM + ERP</small>
+        </article>
+        <article>
+          <span>Recuperables</span><strong id="missing" class="amber">—</strong
+          ><small>Enviados sin registro en ERP</small>
+        </article>
+        <article>
+          <span>Requieren revisión</span><strong id="review">—</strong
+          ><small>Diferencias, duplicados y pendientes</small>
+        </article>
+        <article>
+          <span>Referencias analizadas</span><strong id="total">—</strong
+          ><small id="scan-date">Último corte</small>
+        </article>
+      </section>
+      <section class="pipeline" aria-label="Circuito de integración">
+        <div>
+          <span class="pipeline-icon">01</span>
+          <div><b>CRM</b><small>API REST · JSON</small></div>
+        </div>
+        <span class="arrow">→</span>
+        <div>
+          <span class="pipeline-icon">02</span>
+          <div>
+            <b>Conciliación</b><small>Identidad · validación · SQL</small>
+          </div>
+        </div>
+        <span class="arrow">→</span>
+        <div>
+          <span class="pipeline-icon">03</span>
+          <div><b>ERP</b><small>SOAP · persistencia</small></div>
+        </div>
+        <span class="arrow">→</span>
+        <div>
+          <span class="pipeline-icon">04</span>
+          <div><b>Evidencia</b><small>Recibos · bitácora · CSV</small></div>
+        </div>
+      </section>
+      <div class="workspace">
+        <section class="panel records">
+          <div class="panel-title">
+            <div>
+              <h2>Pedidos y diferencias</h2>
+              <p>Comparación por referencia y valores monetarios exactos.</p>
+            </div>
+            <span id="snapshot-id" class="badge">Corte —</span>
+          </div>
+          <div class="filters">
+            <label for="query" class="sr-only">Buscar referencia</label
+            ><input
+              id="query"
+              placeholder="Buscar referencia…"
+              type="search"
+            /><label for="filter" class="sr-only">Filtrar por estado</label
+            ><select id="filter">
+              <option value="">Todos los estados</option>
+              <option value="MATCHED">Conciliado</option>
+              <option value="MISSING">Recuperable</option>
+              <option value="MISMATCH">Diferencia</option>
+              <option value="DUPLICATE">Duplicado</option>
+              <option value="NOT_SENT">Pendiente de envío</option>
+              <option value="ORPHAN">Sólo en ERP</option>
+            </select>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Referencia</th>
+                  <th>CRM</th>
+                  <th>ERP</th>
+                  <th>Estado</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody id="orders"></tbody>
+            </table>
+          </div>
+          <div class="panel-foot" id="table-count">—</div>
+        </section>
+        <aside class="panel details">
+          <div class="panel-title">
+            <div>
+              <h2>Detalle de referencia</h2>
+              <p>Comparación y evidencia individual.</p>
+            </div>
+          </div>
+          <div id="detail" class="detail-body">
+            <p>Seleccioná un pedido para revisar sus campos.</p>
+          </div>
+        </aside>
+      </div>
+      <section class="panel migration">
+        <div class="panel-title">
+          <div>
+            <h2>Migración de pedidos</h2>
+            <p>Validá un CSV, revisá el resultado y confirmá la importación.</p>
+          </div>
+          <a class="button secondary" href="/api/template.csv"
+            >Descargar plantilla</a
+          >
+        </div>
+        <div class="migration-row">
+          <label class="file-label" for="csv-file"
+            >Seleccionar CSV<input
+              id="csv-file"
+              type="file"
+              accept=".csv,text/csv" /></label
+          ><button id="preview" disabled class="button secondary">
+            Prevalidar lote</button
+          ><button id="import" disabled class="button primary">
+            Confirmar importación
+          </button>
+        </div>
+        <p id="import-result" class="muted" role="status">
+          Hasta 10.000 registros · 1 MiB · importación atómica.
+        </p>
+      </section>
+      <section class="panel audit">
+        <div class="panel-title">
+          <div>
+            <h2>Bitácora de operaciones</h2>
+            <p>
+              Registro persistente de conciliaciones, reintentos y comprobantes.
+            </p>
+          </div>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha y hora</th>
+                <th>Referencia</th>
+                <th>Evento</th>
+                <th>Evidencia</th>
+              </tr>
+            </thead>
+            <tbody id="audit"></tbody>
+          </table>
+        </div>
+      </section>
+      <footer>
+        RECONCILIA · Operaciones de datos verificables · REST / SOAP / SQLite
+      </footer>
+    </main>
+  </body>
+</html>
