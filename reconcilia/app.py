@@ -5,6 +5,7 @@ import json
 import secrets
 import threading
 import urllib.parse
+import urllib.error
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from reconcilia.model import Order, ID, ValidationError
@@ -14,6 +15,7 @@ from reconcilia.service import ReconciliationService
 from reconcilia.jobs import RecoveryQueue
 from reconcilia.mapping import load_profile
 from reconcilia.contracts import openapi, wsdl
+from reconcilia.etl import Pipeline, start_feed
 
 MAX_POST=2*1024*1024
 WEB=Path(__file__).parent/"web"
@@ -74,9 +76,10 @@ def start_workspace(root,port=8765,mapping_path=None):
     store=Store(root/"reconcilia.sqlite3")
     service=ReconciliationService(CRMClient(curl,crm_mapping),ERPClient(eurl,erp_mapping),store)
     queue=RecoveryQueue(store,service,start=False)
+    pipeline=Pipeline(crm)
     session=secrets.token_urlsafe(32)
     def state(snapshot=None,receipt=None):
-        response={"metrics":store.metrics(),"mapping":{"crm":crm_mapping.fields,"erp":erp_mapping.fields},"jobs":queue.list(),"snapshot":snapshot or store.latest(),"audit":store.audit(100),"batches":crm.batches(),
+        response={"etl":pipeline.report(),"metrics":store.metrics(),"mapping":{"crm":crm_mapping.fields,"erp":erp_mapping.fields},"jobs":queue.list(),"snapshot":snapshot or store.latest(),"audit":store.audit(100),"batches":crm.batches(),
                   "providers":{"crm":"REST","erp":"SOAP","storage":"SQLite","environment":"Laboratorio local"}}
         if receipt is not None: response["receipt"]=receipt
         return response
@@ -106,7 +109,8 @@ def start_workspace(root,port=8765,mapping_path=None):
         def do_GET(self):
             if not self.allowed_host():
                 self.json(403,{"error":"Origen local requerido."});return
-            path=urllib.parse.urlsplit(self.path).path
+            parsed=urllib.parse.urlsplit(self.path)
+            path=parsed.path
             static={"/":("index.html","text/html; charset=utf-8"),"/app.js":("app.js","text/javascript; charset=utf-8"),"/styles.css":("styles.css","text/css; charset=utf-8")}
             if path in static:
                 name,ctype=static[path]
@@ -114,6 +118,16 @@ def start_workspace(root,port=8765,mapping_path=None):
             elif path=="/api/session": self.json(200,{"token":session})
             elif path=="/api/state": self.json(200,state())
             elif path=="/api/metrics": self.json(200,store.metrics())
+            elif path in ("/api/etl/report","/api/etl/rejects.csv"):
+                try:
+                    run=urllib.parse.parse_qs(parsed.query).get("run",[None])[0]
+                    run=int(run) if run is not None else None
+                    report=pipeline.report(run)
+                    if run is not None and report is None:
+                        return self.json(404,{"error":"Corrida desconocida."})
+                    if path.endswith("/report"): self.json(200,report)
+                    else: self.send_bytes(200,pipeline.rejects_csv(run).encode("utf-8"),"text/csv; charset=utf-8","rechazados-etl.csv")
+                except ValueError: self.json(400,{"error":"Corrida inválida."})
             elif path=="/contracts/crm.openapi.json":
                 self.json(200,openapi(crm_mapping,curl))
             elif path=="/contracts/erp.wsdl":
@@ -141,6 +155,18 @@ def start_workspace(root,port=8765,mapping_path=None):
                     if not isinstance(reference,str) or not ID.fullmatch(reference): raise ValidationError("Referencia inválida.")
                     receipt=service.recover(reference)
                     self.json(200,state(service.scan(),receipt))
+                elif self.path=="/api/etl/run":
+                    version=data.get("version")
+                    if type(version) is not int or version not in (1,2):
+                        raise ValidationError("Seleccione una versión de origen.")
+                    with service.lock:
+                        source,base=start_feed(version)
+                        try:
+                            result=pipeline.run(base,version=version)
+                        finally:
+                            source.shutdown();source.server_close()
+                        service.scan()
+                    self.json(200,state())
                 elif self.path=="/api/jobs":
                     reference,request_id=data.get("reference"),data.get("request_id")
                     if not all(isinstance(v,str) and ID.fullmatch(v) for v in (reference,request_id)):
@@ -164,6 +190,8 @@ def start_workspace(root,port=8765,mapping_path=None):
                 else: self.json(404,{"error":"Ruta desconocida."})
             except (ValidationError,ValueError,UnicodeError) as exc:
                 self.json(400,{"error":str(exc)})
+            except urllib.error.HTTPError as exc:
+                self.json(409 if exc.code==400 else 503,{"error":"El origen requiere revisión. El checkpoint confirmado se conserva."})
             except ProviderError as exc:
                 self.json(409 if exc.status==409 else 503,{"error":str(exc) if exc.status==409 else "Proveedor temporalmente indisponible. La última conciliación se conserva."})
     try:

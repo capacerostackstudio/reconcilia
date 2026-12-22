@@ -1,0 +1,5 @@
+record_id,reference,customer_ref,amount_minor,currency,status,date,note
+S1,SUC-001,CLI-101,123400,ARS,SENT,2026-12-10,María
+S2,SUC-002,CLI-102,45000,ARS,SENT,2026-12-11,José
+S3,SUC-003,CLI-103,900,ARS,SENT,31/02/2024,Fecha inválida
+S1,SUC-001,CLI-101,123400,ARS,SENT,2026-12-10,María

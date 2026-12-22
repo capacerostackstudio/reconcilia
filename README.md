@@ -106,3 +106,25 @@ python3 -m scripts.demo
 También se incluye `Demostrar Reconcilia.command` para macOS. La demostración verifica aserciones sobre las solicitudes reales, la cola, reintentos, reconciliación tras pérdida de respuesta, migración y reversión, CSV y contratos; conserva intacta la demostración interactiva.
 
 Los contratos de referencia están en `docs/contracts/`. El paquete ZIP incluye código, pruebas, documentación, perfiles y comandos; al extraerlo, ejecutar desde su carpeta con Python 3.9+ en macOS o Linux. No requiere instalar dependencias adicionales.
+
+## Reto práctico New World LATAM · núcleo obligatorio
+
+Las fuentes de pedidos de sucursales de `examples/etl/` son datos sintéticos. Los archivos se detectan con UTF-8 estricto (admite BOM), y si la decodificación falla, Windows-1252 estricto; su procedencia, codificación y huella SHA-256 se registran. El formato canónico de fecha es AAAA-MM-DD, con validación de calendario. Se rechaza la fila inválida, conservando el texto de origen; no se corrige por una fecha ficticia. Referencia e ID comercial son claves únicas para la ingesta: los duplicados de archivos y cruces con pedidos que pertenecen a otra fuente se rechazan. Sólo los cambios de la misma identidad administrada por la API actualizan su registro. No se fusionan clientes por nombre. Los importes son enteros en unidades menores y cada suma de control se separa por moneda; un monto desconocido queda explícitamente contabilizado sin inventar importe.
+
+El servicio simulado `/changes` devuelve eventos de cambio ordenados, cursor y marca superior de corte. La versión inicial tiene cuatro eventos; la versión incremental contiene un cambio y un nuevo pedido. El checkpoint y los eventos de cada página se confirman en una sola transacción de la base del CRM. Si se interrumpe, la corrida se reanuda sin volver a contabilizar páginas confirmadas; el cliente respeta Retry-After entero en segundos, hasta 30 segundos, y limita a tres intentos. Las corridas conservan todos sus eventos de origen, cargados y rechazados. Las sumas corresponden al importe recibido en eventos de esa corrida (un cambio cuenta como un evento cargado), no al saldo acumulado de la tabla.
+
+### Matriz de evidencia
+
+| Punto del núcleo | Dónde se demuestra |
+|---|---|
+| 1. Archivos y API | Panel Ingesta de sucursales, `reconcilia/etl.py`, `tests/test_etl.py` |
+| 2. Datos sucios y codificaciones | `examples/etl/`, reglas anteriores, archivo de rechazados; 3 rechazos verificados |
+| 3. Cursor, 429 y Retry-After | `start_feed`, `Pipeline._get`, test de ingesta y registro de límites |
+| 4. Corte y reanudación | Prueba `test_actual_process_kill_same_as_uninterrupted`: termina realmente un subproceso tras confirmar una página, reabre y compara datos, rechazos y cifras de control |
+| 5. Incremental | Primera corrida 11 eventos; segunda 2 (1 actualización + 1 alta), tercera 0; prueba de ingesta |
+| 6. Informe y rechazados | `/api/etl/report?run=ID`, `/api/etl/rejects.csv?run=ID`, exportación CLI, prueba del panel |
+| 7. Pruebas y arranque | `python3 -m unittest discover -v`, `python3 -m reconcilia.app --mapping examples/mapping.json`, manual |
+
+### Uso de IA
+
+Se utilizó ChatGPT/La Pity para asistencia en el diseño, implementación, revisión, generación de datos sintéticos, automatización de pruebas y documentación de este reto. El código y los resultados se ejecutaron localmente y se conservó el historial real. Un ejemplo de revisión de la propuesta: después de una primera versión de conciliación, cuestioné si la validación de 100.000 referencias realmente cubría la migración solicitada; al consultar el núcleo oficial se distinguió la comparación masiva de la ingesta incremental por cursor, y se amplió el diseño con archivos sucios, checkpoint transaccional, rechazos auditables y una prueba de interrupción real. La revisión automatizada detectó además una colisión de nombre en el generador WSDL; se corrigió y se volvió a validar. La declaración de asistencia es parte explícita del proyecto.

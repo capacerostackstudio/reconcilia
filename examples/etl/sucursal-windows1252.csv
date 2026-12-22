@@ -1,0 +1,4 @@
+record_id,reference,customer_ref,amount_minor,currency,status,date,note
+S4,SUC-004,CLI-104,70000,ARS,SENT,2026-12-12,Muñoz
+S5,SUC-005,CLI-105,20000,ARS,SENT,2024-13-01,Peña
+S6,SUC-006,CLI-106,1500,USD,SENT,2026-12-13,Niñez

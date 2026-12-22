@@ -48,3 +48,11 @@ Fuentes locales SQLite independientes; campos CRM JSON y ERP XML diferentes, mod
 23/23 pruebas superadas. El contrato OpenAPI se contrastó con las claves reales REST del perfil activo. El WSDL se contrastó con sus tres operaciones, nombres XML y dirección real del proveedor; una solicitud CreateOrder se validó con el XSD mediante xmllint.
 
 La demostración `python3 -m scripts.demo` usa un entorno temporal con CRM y ERP separados: 3 recuperaciones (1, 3 y 1 intentos, incluida confirmación posterior a respuesta perdida), 2 filas CSV incorporadas y revertidas, repetición de reversión sin retirada adicional, 10 referencias exportadas (6 conciliadas, 4 para revisión). Los 8 registros ERP se conservaron distintos.
+
+## Núcleo oficial del reto práctico
+
+Pruebas ETL locales: ingesta de dos archivos reales con encodings distintos, tres rechazos, 11 eventos y una respuesta HTTP 429 con Retry-After respetado, reanudación, dos eventos incrementales, corrida posterior de cero eventos. La prueba de interrupción termina un subproceso real mediante SIGKILL después de confirmar la primera página; compara los pedidos SQL, conteos, sumas y rechazos con una corrida ininterrumpida. El informe HTTP histórico y el archivo CSV de rechazados se verificaron de extremo a extremo.
+
+Capturas reales del recorrido inicial y posterior en el manual: generadas sobre una instancia HTTP aislada usando un navegador de pruebas. El conjunto conserva los mismos cuatro casos de revisión de base, más los pedidos incorporados por el ETL.
+
+Regresión final ampliada: 26/26 casos, más demostración de conciliación original. El recorrido visual independiente confirmó 11 eventos y 2 incrementales; cada captura corresponde a una respuesta real del servidor del laboratorio. La prueba contabiliza de forma independiente ARS 383700 = 239400 + 144300, y USD 1500 = 1500 + 0. El 429 demoró al menos un segundo antes de la primera página confirmada. Se conservaron los commits anteriores sin aplastarlos.

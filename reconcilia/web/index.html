@@ -133,6 +133,18 @@
         </aside>
       </div>
       <section class="panel audit">
+        <div class="panel-title"><div><h2>Ingesta de sucursales e incremental</h2>
+        <p>Importación UTF-8 y Windows-1252, API paginada, control de rechazos y checkpoint.</p></div></div>
+        <div class="migration-row">
+          <button id="etl-initial" class="button primary">Cargar origen inicial</button>
+          <button id="etl-incremental" class="button secondary">Cargar cambios pendientes</button>
+          <a class="button secondary" href="/api/etl/rejects.csv">Exportar rechazados</a>
+        </div>
+        <div class="migration-row"><p id="etl-summary" role="status">Inicie la carga para generar un informe.</p></div>
+        <div class="table-scroll"><table><thead><tr><th>Moneda</th><th>Origen (unidades menores)</th><th>Cargados</th><th>Rechazados</th></tr></thead><tbody id="etl-sums"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Fuente</th><th>Fila / evento</th><th>Motivo del rechazo</th></tr></thead><tbody id="etl-rejects"></tbody></table></div>
+      </section>
+      <section class="panel audit">
         <div class="panel-title"><div><h2>Monitoreo de integración</h2><p>Rendimiento medido y resultados operativos persistentes.</p></div>
         <div class="actions"><a class="button secondary" href="/contracts/crm.openapi.json" download>OpenAPI REST</a>
         <a class="button secondary" href="/contracts/erp.wsdl" download>WSDL SOAP</a></div></div>

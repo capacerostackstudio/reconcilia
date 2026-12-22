@@ -78,6 +78,8 @@ async function api(path, data) {
 function setBusy(value) {
   busy = value;
   $("scan").disabled = value;
+  $("etl-initial").disabled = value;
+  $("etl-incremental").disabled = value;
   $("preview").disabled = value || !pendingCsv;
   $("import").disabled = value || !previewed;
   renderRows();
@@ -88,6 +90,19 @@ function update(state) {
   audit = state.audit || [];
   jobs = state.jobs || [];
   batches = state.batches || [];
+  const etl=state.etl, sums=$("etl-sums"), rejects=$("etl-rejects");
+  sums.replaceChildren(); rejects.replaceChildren();
+  if (etl) {
+    $("etl-summary").textContent="Corrida #"+etl.id+" · "+(etl.status==="COMPLETED"?"Completada":"En curso")+" · Origen: "+etl.source+
+      " · Cargados: "+etl.loaded+" · Rechazados: "+etl.rejected+" · Control: "+(etl.balanced?"cuadra":"revisar")+
+      " · Reintentos 429: "+etl.rate_limits+" · Archivos: "+etl.files.map(f=>f.name+" ("+f.encoding+")").join(", ");
+    for (const [currency,amounts] of Object.entries(etl.sums)) {
+      const tr=el("tr"); tr.append(el("td",currency),el("td",amounts.source),el("td",amounts.loaded),el("td",amounts.rejected)); sums.append(tr);
+    }
+    for (const row of etl.rejects) {
+      const tr=el("tr"); tr.append(el("td",row.source),el("td",row.location||row.locator),el("td",row.reason)); rejects.append(tr);
+    }
+  }
   const m = state.metrics || {}, last = m.latest;
   $("monitoring").textContent = last ?
     last.references.toLocaleString("es-AR")+" referencias · "+last.duration_ms.toLocaleString("es-AR")+" ms · "+
@@ -360,6 +375,16 @@ async function recover(reference) {
     renderDetails();
   }
 }
+async function runETL(version) {
+  if(busy) return;
+  setBusy(true);
+  notice("Procesando fuentes y confirmando el checkpoint…");
+  try { update(await api("/api/etl/run",{version})); notice("Informe ETL disponible."); }
+  catch(e) { notice(e.message,true); }
+  finally {setBusy(false);}
+}
+$("etl-initial").onclick=()=>runETL(1);
+$("etl-incremental").onclick=()=>runETL(2);
 $("scan").onclick = async () => {
   setBusy(true);
   notice("Consultando CRM y ERP…");
